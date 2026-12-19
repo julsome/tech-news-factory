@@ -16,6 +16,7 @@ import re
 from collections import defaultdict
 from zoneinfo import ZoneInfo
 
+from pipeline.seen import fingerprint
 from pipeline.storage import make_storage
 
 log = logging.getLogger("write")
@@ -23,6 +24,7 @@ ET = ZoneInfo("America/New_York")
 MAX_ITEMS = 150          # cap on what the writer reads (the main cost lever)
 MAX_ARTICLES = 25        # full articles fetched for the top stories
 ARTICLE_CHARS = 6000
+LOOKBACK_DAYS = 35       # earlier issues the writer must not repeat
 PER_SECTION = {"market_moves": 40, "modernization_gov": 30, "industry_temperature": 20,
                "dev_tools": 20, "humans_in_loop": 12, "work_smarter": 12, "try_this_week": 16}
 
@@ -35,28 +37,40 @@ happened, who wins and loses, and what this reader should do or watch. Every fac
 link to its source with a Markdown link taken from the source items; never invent a URL. Cite
 inline as links whose text is a few words, e.g. ([FedScoop](https://...)). Do not use numbered
 citations like [3]. No diagrams, ASCII art or code blocks. If the material for a section is thin,
-say so briefly rather than padding."""
+say so briefly rather than padding.
 
-# (heading, target words, what it covers)
+Shorter is better. Word counts are ceilings, not targets: a two-paragraph section is fine when
+the week was quiet. Never pad. Never repeat a story: each story appears in exactly one section
+of this issue, and a story already covered in a recent issue is left out unless something
+materially new happened, in which case say only what is new in a sentence or two."""
+
+# (heading, word ceiling, what it covers). Roughly 4,500 words in all.
 SECTION_PLAN = [
-    ("Industry temperature", 900,
+    ("Industry temperature", 450,
      "Hiring, layoffs, funding, sentiment; what people fear or are excited about."),
-    ("Market moves by player", 2000,
+    ("Market moves by player", 1000,
      "Use ### subsections for Cloud providers, Model providers, Software vendors, Integrators and "
      "implementers, Hardware and infrastructure. Skip a subsection with nothing notable."),
-    ("Modernization and secure government systems", 1500,
+    ("Modernization and secure government systems", 800,
      "Portfolio rationalization, legacy modernization, FedRAMP/CMMC/IL5, agency programs and awards."),
-    ("Developer tools and automation", 1000, "What developers are adopting or dropping, and why."),
-    ("Humans in the loop", 700, "Where review, approval and trust bottlenecks sit, and how teams handle them."),
-    ("Work smarter, away from the desk", 500, "Tools and habits for getting more done with less desk time."),
-    ("Try this week", 600,
+    ("Developer tools and automation", 700,
+     "Trends in what developers adopt or drop, and why. Track shifts in preference, such as the "
+     "move from VS Code to AI-native editors (Cursor, Windsurf, Zed), JetBrains, and terminal "
+     "coding agents; AI coding assistants; languages and frameworks; CI/CD, testing and platform "
+     "engineering. Use signals like developer surveys, GitHub stars and releases, pricing and "
+     "licensing changes, and what developers argue about on Hacker News and Lobsters. Say what "
+     "the shift means for an engineering organization's tool standards. Use web search for "
+     "trend data when the source items are thin."),
+    ("Humans in the loop", 400, "Where review, approval and trust bottlenecks sit, and how teams handle them."),
+    ("Work smarter, away from the desk", 300, "Tools and habits for getting more done with less desk time."),
+    ("Try this week", 450,
      "Two or three hands-on links. For each: what it is, a 15-minute starter task, and the line "
      "\"Want to prototype this together? Reply in the project thread.\""),
-    ("What to learn next", 600,
+    ("What to learn next", 350,
      "Direct advice: one skill, one read, one conversation to have, tied to this week's news and "
      "building on the learning log (avoid repeating recent recommendations)."),
 ]
-SUMMARY = ("The week in one page", 500,
+SUMMARY = ("The week in one page", 300,
            "Five numbered items: the most important things that happened and why they matter to this "
            "reader. Base it on the sections below.")
 
@@ -70,7 +84,43 @@ def week_days(friday: dt.date) -> list[str]:
     return [(friday - dt.timedelta(days=i)).isoformat() for i in range(7)]
 
 
-def gather(storage, friday: dt.date) -> list[dict]:
+LINK = re.compile(r"\]\((https?://[^)\s]+)\)")
+
+
+def recent_issues(issues, friday: dt.date) -> list[dict]:
+    """Issues from the last LOOKBACK_DAYS before this one, oldest first."""
+    start = (friday - dt.timedelta(days=LOOKBACK_DAYS)).isoformat()
+    out = []
+    for key in issues.list("issues/"):
+        parts = key.split("/")
+        if len(parts) == 3 and parts[2] == "issue.md" and start <= parts[1] < friday.isoformat():
+            sources = issues.read_text(f"issues/{parts[1]}/sources.json")
+            out.append({"week": parts[1], "md": issues.read_text(key) or "",
+                        "sources": json.loads(sources) if sources else []})
+    return sorted(out, key=lambda p: p["week"])
+
+
+def linked_urls(md: str) -> set[str]:
+    return {fingerprint({"url": u}) for u in LINK.findall(md)}
+
+
+def recap(past: list[dict], max_titles: int = 80) -> str:
+    """What the reader has already seen: each recent issue's one-page summary and the
+    titles of the stories it linked."""
+    blocks = []
+    for p in past:
+        summary = p["md"].split("## The week in one page", 1)
+        summary = summary[1].split("\n## ", 1)[0].strip()[:3000] if len(summary) == 2 else ""
+        linked = linked_urls(p["md"])
+        titles = [s.get("title") for s in p["sources"] if s.get("title") and fingerprint(s) in linked]
+        anchors = [t for t, _ in re.findall(r"\[([^\]]{12,})\]\((https?://[^)\s]+)\)", p["md"])]
+        stories = list(dict.fromkeys(titles + anchors))[:max_titles]
+        blocks.append(f"Issue of {p['week']}:\n{summary}\nStories covered:\n"
+                      + "\n".join(f"- {t}" for t in stories))
+    return "\n\n".join(blocks)
+
+
+def gather(storage, friday: dt.date, exclude: set[str] = frozenset()) -> list[dict]:
     rows = []
     for day in week_days(friday):
         text = storage.read_text(f"raw/{day}/triage.jsonl")
@@ -79,7 +129,7 @@ def gather(storage, friday: dt.date) -> list[dict]:
     by_section = defaultdict(list)
     seen_urls = set()
     for r in rows:
-        if r.get("url") in seen_urls:
+        if r.get("url") in seen_urls or fingerprint(r) in exclude:
             continue
         seen_urls.add(r.get("url"))
         if r.get("section") not in (None, "skip"):
@@ -126,14 +176,16 @@ def source_block(items: list[dict], texts: dict[str, str]) -> str:
     return "\n".join(lines)
 
 
-def draft_and_check(items, texts, learning_log, friday, llm=None):
+def draft_and_check(items, texts, learning_log, friday, llm=None, past_recap=""):
     """Write one section per call so each gets room for depth. The sources sit in the
     system prompt, so repeat calls reuse the cached prefix."""
     if llm is None:
         from pipeline.llm import make_llm
         llm = make_llm()
     sources = source_block(items, texts)
-    context = (f"\n\nWeek ending {friday.isoformat()}.\n\nLearning log (most recent last):\n"
+    already = (f"\n\nAlready covered in recent issues (do not repeat these stories unless "
+               f"something materially new happened):\n{past_recap}" if past_recap else "")
+    context = (f"\n\nWeek ending {friday.isoformat()}.{already}\n\nLearning log (most recent last):\n"
                f"{json.dumps(learning_log[-12:], ensure_ascii=False)}\n\nSource items, one JSON per line:\n"
                f"{sources}")
     writer_system, check_system = STYLE + context, CHECK + context
@@ -142,8 +194,8 @@ def draft_and_check(items, texts, learning_log, friday, llm=None):
     usage = []
 
     def section(name, words, guide, extra=""):
-        ask = (f"Write only the section \"## {name}\", about {words} words. {guide} "
-               f"Start with the line \"## {name}\".{extra}")
+        ask = (f"Write only the section \"## {name}\", at most {words} words; shorter is better. "
+               f"{guide} Start with the line \"## {name}\".{extra}")
         text, u = llm.write(writer_system, ask, "smart", web_search=web and name != SUMMARY[0])
         usage.append(u)
         if check:
@@ -153,7 +205,12 @@ def draft_and_check(items, texts, learning_log, friday, llm=None):
             text = f"## {name}\n\n{text}"
         return text.strip()
 
-    body = [section(*spec) for spec in SECTION_PLAN]
+    body = []
+    for spec in SECTION_PLAN:
+        earlier = ("\n\nSections already written for this issue. Do not cover any story, "
+                   "product or link they already cover; pick different material or write less:"
+                   "\n\n" + "\n\n".join(body)) if body else ""
+        body.append(section(*spec, extra=earlier))
     summary = section(*SUMMARY, extra="\n\nThe other sections:\n\n" + "\n\n".join(body))
     title = f"# Tech News Factory: week of {friday.strftime('%B %-d, %Y')}"
     return "\n\n".join([title, summary, *body]) + "\n", usage
@@ -197,14 +254,16 @@ async def run(friday: dt.date | None = None, raw=None, issues=None, server=None,
     friday = friday or dt.datetime.now(ET).date()
     raw = raw or make_storage()
     issues = issues or make_storage(os.environ.get("ISSUES_URL"))
-    items = gather(raw, friday)
+    past = recent_issues(issues, friday)
+    covered = set().union(*(linked_urls(p["md"]) for p in past)) if past else set()
+    items = gather(raw, friday, exclude=covered)
     if not items:
         raise RuntimeError(f"no triaged items for week ending {friday}")
     texts = await research(items, server)
     log_text = issues.read_text("state/learning_log.json")
     learning_log = json.loads(log_text) if log_text else []
 
-    md, usage = draft_and_check(items, texts, learning_log, friday, llm=llm)
+    md, usage = draft_and_check(items, texts, learning_log, friday, llm=llm, past_recap=recap(past))
     md = link_citations(md, items)
     missing = missing_sections(md)
     if missing:
@@ -216,6 +275,7 @@ async def run(friday: dt.date | None = None, raw=None, issues=None, server=None,
     learning_log.append({"week": week, "advice": extract_learning(md)})
     issues.write_text("state/learning_log.json", json.dumps(learning_log, ensure_ascii=False))
     stats = {"week": week, "items": len(items), "articles": len(texts),
+             "past_issues": [p["week"] for p in past], "excluded_urls": len(covered),
              "words": len(md.split()), "missing_sections": missing, "usage": usage}
     issues.write_text(f"issues/{week}/run.json", json.dumps(stats))
     return stats
