@@ -41,9 +41,9 @@ async def test_collect_dedups_and_triages(tmp_path, monkeypatch):
     llm = FakeLLM()
     stats = await run("2026-12-14", storage=storage, seen=seen, server=srv.mcp, llm=llm)
 
-    # 1 HN + 3 tech feeds + CISA collected; FedScoop failure did not stop the run
-    assert stats["collected"] == 5
-    # the same URL from HN and three feeds counts once
+    # 1 HN + 7 tech feeds + CISA collected; FedScoop failure did not stop the run
+    assert stats["collected"] == 9
+    # the same URL from HN and the tech feeds counts once
     assert stats["new"] == 2 and stats["kept"] == 1
     rows = [json.loads(l) for l in storage.read_text("raw/2026-12-14/triage.jsonl").splitlines()]
     assert {r["section"] for r in rows} == {"modernization_gov", "skip"}

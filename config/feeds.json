@@ -1,11 +1,42 @@
 {
   "tech": [
-    {"name": "Ars Technica", "url": "https://feeds.arstechnica.com/arstechnica/technology-lab"},
-    {"name": "The Register", "url": "https://www.theregister.com/headlines.atom"},
-    {"name": "TechCrunch", "url": "https://techcrunch.com/feed/"}
+    {
+      "name": "Ars Technica",
+      "url": "https://feeds.arstechnica.com/arstechnica/technology-lab"
+    },
+    {
+      "name": "The Register",
+      "url": "https://www.theregister.com/headlines.atom"
+    },
+    {
+      "name": "TechCrunch",
+      "url": "https://techcrunch.com/feed/"
+    },
+    {
+      "name": "Lobsters",
+      "url": "https://lobste.rs/rss"
+    },
+    {
+      "name": "GitHub Blog",
+      "url": "https://github.blog/feed/"
+    },
+    {
+      "name": "Stack Overflow Blog",
+      "url": "https://stackoverflow.blog/feed/"
+    },
+    {
+      "name": "The Pragmatic Engineer",
+      "url": "https://newsletter.pragmaticengineer.com/feed"
+    }
   ],
   "gov": [
-    {"name": "CISA advisories", "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml"},
-    {"name": "FedScoop", "url": "https://fedscoop.com/feed/"}
+    {
+      "name": "CISA advisories",
+      "url": "https://www.cisa.gov/cybersecurity-advisories/all.xml"
+    },
+    {
+      "name": "FedScoop",
+      "url": "https://fedscoop.com/feed/"
+    }
   ]
 }

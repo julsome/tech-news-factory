@@ -97,3 +97,32 @@ def test_link_citations_and_missing_sections():
     assert "([1](https://a.com), [3](https://c.com))" in out
     assert "[FedScoop](https://f.com)" in out and "[9]" in out
     assert write.missing_sections("## The week in one page\n## Try this week")[0] == "Industry temperature"
+
+
+async def test_write_skips_stories_from_recent_issues_and_earlier_sections(tmp_path, monkeypatch):
+    async def fake_article(c, url):
+        return {"url": url, "title": "t", "text": "body", "truncated": False}
+
+    monkeypatch.setattr(srv, "_fetch_article", fake_article)
+    monkeypatch.setattr(srv, "cache", srv.make_cache())
+    raw, issues = LocalStorage(tmp_path / "raw"), LocalStorage(tmp_path / "issues")
+    rows = [
+        {"title": "PyTorch release", "url": "https://pytorch.org/blog/x", "section": "dev_tools", "score": 9},
+        {"title": "Zed adds agents", "url": "https://zed.dev/blog/agents", "section": "dev_tools", "score": 8},
+    ]
+    raw.write_text("raw/2026-12-17/triage.jsonl", "".join(json.dumps(r) + "\n" for r in rows))
+    issues.write_text("issues/2026-12-11/issue.md",
+                      "# Old\n\n## The week in one page\n\n1. PyTorch shipped ([PyTorch](https://pytorch.org/blog/x/)).\n")
+    issues.write_text("issues/2026-12-11/sources.json", json.dumps(rows[:1]))
+    issues.write_text("issues/2026-10-01/issue.md", "too old [Ancient story here](https://old.example/a)")
+
+    llm = FakeWriter()
+    stats = await write.run(FRIDAY, raw=raw, issues=issues, server=srv.mcp, llm=llm)
+
+    assert stats["items"] == 1 and stats["past_issues"] == ["2026-12-11"]
+    system = llm.prompts[0][0]
+    assert "Zed adds agents" in system and "https://pytorch.org/blog/x" not in system.split("Source items")[1]
+    assert "Stories covered:\n- PyTorch release" in system and "Ancient story" not in system
+    asks = [u for s, u, _ in llm.prompts if not s.startswith(write.CHECK)]
+    assert "already written" not in asks[0] and "## Industry temperature" in asks[1].split("already written")[1]
+    assert all("at most" in a for a in asks)
