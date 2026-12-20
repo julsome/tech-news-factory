@@ -54,13 +54,14 @@ SECTION_PLAN = [
     ("Modernization and secure government systems", 800,
      "Portfolio rationalization, legacy modernization, FedRAMP/CMMC/IL5, agency programs and awards."),
     ("Developer tools and automation", 700,
-     "Trends in what developers adopt or drop, and why. Track shifts in preference, such as the "
-     "move from VS Code to AI-native editors (Cursor, Windsurf, Zed), JetBrains, and terminal "
-     "coding agents; AI coding assistants; languages and frameworks; CI/CD, testing and platform "
-     "engineering. Use signals like developer surveys, GitHub stars and releases, pricing and "
-     "licensing changes, and what developers argue about on Hacker News and Lobsters. Say what "
-     "the shift means for an engineering organization's tool standards. Use web search for "
-     "trend data when the source items are thin."),
+     "Always end with a short \"### Shifts in developer preference\" subsection (about 150 words) "
+     "on one trend in what developers adopt or drop, such as the move from VS Code to AI-native "
+     "editors (Cursor, Windsurf, Zed), JetBrains, or terminal coding agents; AI coding assistants; "
+     "languages and frameworks; CI/CD and platform engineering. Use web search for current signals "
+     "(developer surveys, GitHub stars and releases, pricing or licensing changes, Hacker News and "
+     "Lobsters debates), pick a trend not covered in recent issues, and say what it means for an "
+     "engineering organization's tool standards. Before that subsection, cover this week's "
+     "developer tool and automation news from the source items."),
     ("Humans in the loop", 400, "Where review, approval and trust bottlenecks sit, and how teams handle them."),
     ("Work smarter, away from the desk", 300, "Tools and habits for getting more done with less desk time."),
     ("Try this week", 450,
